@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mafia Game Pro - Hafidzul Faiz</title>
+    
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #121212; color: white; text-align: center; margin: 0; padding: 20px; }
+        .card { background: #1e1e1e; padding: 20px; border-radius: 15px; margin-top: 15px; border: 1px solid #333; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        input { width: 85%; padding: 12px; margin: 8px 0; border-radius: 8px; border: 1px solid #444; background: #252525; color: white; }
+        button { background: #e74c3c; color: white; border: none; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold; width: 90%; margin: 5px 0; transition: 0.3s; }
+        button:active { transform: scale(0.95); }
+        
+        #night-overlay { display: none; position: fixed; top:0; left:0; width:100%; height:100%; background: black; z-index: 1000; justify-content: center; align-items: center; flex-direction: column; }
+        #action-area { background: #2c3e50; padding: 20px; border-radius: 15px; border: 2px solid #2ecc71; width: 85%; }
+        .target-btn { background: #34495e; margin: 5px; width: 45%; font-size: 14px; }
+        
+        .status-dead { color: #ff4d4d; font-weight: bold; text-decoration: line-through; font-size: 1.2rem; }
+        .admin-log { background: #000; padding: 10px; border-radius: 8px; margin-top: 10px; text-align: left; font-size: 12px; border-left: 4px solid #f1c40f; max-height: 150px; overflow-y: auto; }
+        .announcement { background: #f1c40f; color: black; padding: 12px; border-radius: 10px; margin-bottom: 15px; font-weight: bold; display: none; border: 2px solid #d4ac0d; }
+    </style>
+</head>
+<body>
+
+    <div id="night-overlay">
+        <h1 id="night-text">🌙 MALAM TIBA</h1>
+        <div id="action-area" style="display:none;">
+            <h3 id="action-title" style="color:#2ecc71;">BANGUN!</h3>
+            <p id="action-desc">Tentukan pilihanmu...</p>
+            <div id="target-list"></div>
+        </div>
+    </div>
+
+    <h2>🎭 MAFIA MULTIPLAYER</h2>
+
+    <div id="announcement-bar" class="announcement"></div>
+
+    <div id="login-screen" class="card">
+        <input type="text" id="playerName" placeholder="Nama Kamu">
+        <input type="text" id="roomID" placeholder="Kode Room">
+        <button onclick="joinGame()">MASUK SEBAGAI PEMAIN</button>
+        <hr style="border: 0.1px solid #444; margin: 20px;">
+        <input type="password" id="adminCode" placeholder="Kode Khusus Admin">
+        <button style="background: #f1c40f; color: black;" onclick="loginAdmin()">MASUK SEBAGAI ADMIN</button>
+    </div>
+
+    <div id="game-screen" class="card" style="display:none;">
+        <h3 id="display-nama"></h3>
+        <div id="role-display" style="font-size: 22px; color: #2ecc71; font-weight: bold; margin-bottom: 10px;"></div>
+        <p id="life-status" style="background: #252525; padding: 10px; border-radius: 8px;">Status: Hidup</p>
+    </div>
+
+    <div id="admin-screen" class="card" style="display:none; border: 2px solid #f1c40f;">
+        <h3 style="color:#f1c40f;">🛠️ KONTROL ADMIN FAIZ</h3>
+        <p id="player-count-info" style="font-size: 12px;">Pemain: 0 / 8</p>
+        <button id="start-btn" onclick="kocokPeran()">1. ACAK PERAN (MIN 3)</button>
+        <button onclick="ubahWaktu('malam')" style="background:#34495e">2. SET MALAM</button>
+        <button onclick="prosesPagi()" style="background:#27ae60">3. SET PAGI (UMUMKAN)</button>
+        <hr>
+        <input type="text" id="targetPlayer" placeholder="Nama Pemain">
+        <input type="text" id="instruction" placeholder="Instruksi">
+        <button onclick="bangunkan()" style="background:#8e44ad">BANGUNKAN PEMAIN</button>
+        
+        <div class="admin-log" id="admin-log-box"><b>Laporan Malam:</b><br></div>
+    </div>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyDc5iqdMeIdsiNy6Z3Akij6JnWK0BBzxls",
+            authDomain: "mafia-a55b1.firebaseapp.com",
+            databaseURL: "https://mafia-a55b1-default-rtdb.asia-southeast1.firebasedatabase.app",
+            projectId: "mafia-a55b1",
+            storageBucket: "mafia-a55b1.firebasestorage.app",
+            messagingSenderId: "658235876802",
+            appId: "1:658235876802:web:463b29519d26b1aef5a25b"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+        let myName = "", myRoom = "", myRole = "", isAlive = true, isAdmin = false;
+
+        function bunyikanAlarmMati() {
+            const synth = window.speechSynthesis;
+            const text = "Anda mati! Anda mati! Anda mati!";
+            const ucapan = new SpeechSynthesisUtterance(text);
+            ucapan.lang = 'id-ID';
+            synth.speak(ucapan);
+            if (navigator.vibrate) navigator.vibrate([500, 200, 500]);
+        }
+
+        function loginAdmin() {
+            myRoom = document.getElementById('roomID').value;
+            if(document.getElementById('adminCode').value === "faiz11") {
+                isAdmin = true;
+                document.getElementById('login-screen').style.display = "none";
+                document.getElementById('admin-screen').style.display = "block";
+                pantauServer();
+            }
+        }
+
+        function joinGame() {
+            myName = document.getElementById('playerName').value;
+            myRoom = document.getElementById('roomID').value;
+            if(!myName || !myRoom) return alert("Isi data!");
+
+            // Cek Jumlah Pemain sebelum masuk
+            db.ref(`rooms/${myRoom}/players`).once('value', s => {
+                if(s.numChildren() >= 8) {
+                    alert("Maaf, Room ini sudah penuh (Maksimal 8 pemain)!");
+                } else {
+                    db.ref(`rooms/${myRoom}/players/${myName}`).set({ 
+                        nama: myName, role: "Menunggu...", bangun: false, pesan: "", status: "hidup" 
+                    });
+                    document.getElementById('login-screen').style.display = "none";
+                    document.getElementById('game-screen').style.display = "block";
+                    document.getElementById('display-nama').innerText = "Halo, " + myName;
+                    pantauServer();
+                }
+            });
+        }
+
+        function pantauServer() {
+            db.ref(`rooms/${myRoom}/waktu`).on('value', s => {
+                const w = s.val();
+                if(w === 'malam' && !isAdmin && isAlive) document.getElementById('night-overlay').style.display = 'flex';
+                else document.getElementById('night-overlay').style.display = 'none';
+            });
+
+            db.ref(`rooms/${myRoom}/players`).on('value', s => {
+                const count = s.numChildren();
+                if(isAdmin) {
+                    document.getElementById('player-count-info').innerText = `Pemain: ${count} / 8`;
+                    document.getElementById('start-btn').style.background = count >= 3 ? "#e67e22" : "#7f8c8d";
+                }
+            });
+
+            db.ref(`rooms/${myRoom}/pengumuman`).on('value', s => {
+                if(s.val()) {
+                    const bar = document.getElementById('announcement-bar');
+                    bar.style.display = "block"; bar.innerText = s.val();
+                }
+            });
+
+            if(!isAdmin) {
+                db.ref(`rooms/${myRoom}/players/${myName}`).on('value', s => {
+                    const d = s.val();
+                    if(!d) return;
+                    if(d.status === "mati" && isAlive) {
+                        isAlive = false;
+                        document.getElementById('life-status').innerHTML = "<span class='status-dead'>ANDA MATI</span>";
+                        bunyikanAlarmMati();
+                    }
+                    if(d.bangun && isAlive) {
+                        document.getElementById('action-area').style.display = "block";
+                        document.getElementById('night-text').style.display = "none";
+                        document.getElementById('action-desc').innerText = d.pesan;
+                        tampilkanTombolTarget();
+                    } else {
+                        document.getElementById('action-area').style.display = "none";
+                        document.getElementById('night-text').style.display = "block";
+                    }
+                });
+                db.ref(`rooms/${myRoom}/players/${myName}/role`).on('value', s => {
+                    myRole = s.val() || "Menunggu...";
+                    document.getElementById('role-display').innerText = "Peran: " + myRole;
+                });
+            }
+
+            if(isAdmin) {
+                db.ref(`rooms/${myRoom}/log`).on('value', s => {
+                    document.getElementById('admin-log-box').innerHTML = "<b>Laporan Malam:</b><br>" + (s.val() || "");
+                });
+            }
+        }
+
+        function tampilkanTombolTarget() {
+            db.ref(`rooms/${myRoom}/players`).once('value', s => {
+                const list = document.getElementById('target-list');
+                list.innerHTML = "";
+                s.forEach(p => {
+                    if(p.val().status === "hidup" && p.key !== myName) {
+                        list.innerHTML += `<button class="target-btn" onclick="pilihTarget('${p.key}')">${p.key}</button>`;
+                    }
+                });
+            });
+        }
+
+        function pilihTarget(t) {
+            db.ref(`rooms/${myRoom}/aksi/${myRole}`).set(t);
+            db.ref(`rooms/${myRoom}/log`).once('value', s => {
+                db.ref(`rooms/${myRoom}/log`).set((s.val() || "") + `➡️ ${myName} (${myRole}) memilih ${t}<br>`);
+            });
+            alert("Pilihan terkirim!");
+            db.ref(`rooms/${myRoom}/players/${myName}`).update({ bangun: false });
+        }
+
+        function prosesPagi() {
+            db.ref(`rooms/${myRoom}/aksi`).once('value', s => {
+                const aksi = s.val() || {};
+                const mafiaKill = aksi["MAFIA"];
+                const dokterSave = aksi["DOKTER"];
+                const polisiCheck = aksi["POLISI"];
+                let mati = [];
+                if(mafiaKill && mafiaKill !== dokterSave) mati.push(mafiaKill);
+                if(polisiCheck) mati.push(polisiCheck);
+                mati.forEach(nama => { db.ref(`rooms/${myRoom}/players/${nama}`).update({ status: "mati" }); });
+                let msg = mati.length > 0 ? `Berita Pagi: ${mati.join(", ")} ditemukan tewas.` : "Berita Pagi: Tidak ada korban semalam.";
+                db.ref(`rooms/${myRoom}`).update({ waktu: 'pagi', pengumuman: msg, aksi: null, log: "" });
+            });
+        }
+
+        function bangunkan() {
+            let t = document.getElementById('targetPlayer').value;
+            let i = document.getElementById('instruction').value;
+            db.ref(`rooms/${myRoom}/players/${t}`).update({ bangun: true, pesan: i });
+        }
+
+        function ubahWaktu(w) { db.ref(`rooms/${myRoom}`).update({ waktu: w, pengumuman: "" }); }
+
+        function kocokPeran() {
+            db.ref(`rooms/${myRoom}/players`).once('value', s => {
+                let keys = Object.keys(s.val());
+                if(keys.length < 3) return alert("Minimal butuh 3 pemain!");
+                
+                // Susunan peran fleksibel
+                let roles = ["MAFIA", "POLISI", "DOKTER", "WARGA", "MAFIA", "WARGA", "WARGA", "WARGA"];
+                let actualRoles = roles.slice(0, keys.length);
+                let shuffled = actualRoles.sort(() => 0.5 - Math.random());
+                
+                keys.forEach((k, i) => db.ref(`rooms/${myRoom}/players/${k}`).update({ role: shuffled[i], status: "hidup", bangun: false }));
+                db.ref(`rooms/${myRoom}`).update({ waktu: 'pagi', pengumuman: "Permainan Dimulai!", log: "", aksi: null });
+                alert("Game Dimulai!");
+            });
+        }
+    </script>
+</body>
+</html>
